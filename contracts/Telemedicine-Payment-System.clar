@@ -9,6 +9,9 @@
 (define-constant ERR_NOT_PATIENT (err u107))
 (define-constant ERR_DOCTOR_ALREADY_REGISTERED (err u108))
 (define-constant ERR_INVALID_FEE (err u109))
+(define-constant ERR_REVIEW_ALREADY_EXISTS (err u110))
+(define-constant ERR_INVALID_RATING (err u111))
+(define-constant ERR_CANNOT_REVIEW_INCOMPLETE (err u112))
 
 (define-data-var appointment-counter uint u0)
 (define-data-var platform-fee-percentage uint u5)
@@ -223,5 +226,81 @@
               (platform-fee (/ (* consultation-fee (var-get platform-fee-percentage)) u100)))
             (some (+ consultation-fee platform-fee)))
         none
+    )
+)
+
+
+;; Review data structure
+(define-map doctor-reviews
+    { doctor: principal, patient: principal, appointment-id: uint }
+    {
+        rating: uint,
+        review-text: (string-ascii 200),
+        created-at: uint
+    }
+)
+
+;; Doctor statistics for aggregated ratings
+(define-map doctor-stats
+    principal
+    {
+        total-reviews: uint,
+        total-rating-points: uint,
+        average-rating: uint
+    }
+)
+
+;; Submit review after completed appointment
+(define-public (submit-review (appointment-id uint) (rating uint) (review-text (string-ascii 200)))
+    (let (
+        (appointment (unwrap! (map-get? appointments appointment-id) ERR_APPOINTMENT_NOT_FOUND))
+        (doctor-principal (get doctor appointment))
+        (review-key { doctor: doctor-principal, patient: tx-sender, appointment-id: appointment-id })
+        (existing-stats (default-to { total-reviews: u0, total-rating-points: u0, average-rating: u0 }
+                        (map-get? doctor-stats doctor-principal)))
+        (new-total-reviews (+ (get total-reviews existing-stats) u1))
+        (new-total-points (+ (get total-rating-points existing-stats) rating))
+        (new-average (/ new-total-points new-total-reviews))
+    )
+        (asserts! (is-eq tx-sender (get patient appointment)) ERR_NOT_AUTHORIZED)
+        (asserts! (is-eq (get status appointment) "completed") ERR_CANNOT_REVIEW_INCOMPLETE)
+        (asserts! (and (>= rating u1) (<= rating u5)) ERR_INVALID_RATING)
+        (asserts! (is-none (map-get? doctor-reviews review-key)) ERR_REVIEW_ALREADY_EXISTS)
+        (map-set doctor-reviews review-key {
+            rating: rating,
+            review-text: review-text,
+            created-at: stacks-block-height
+        })
+        (map-set doctor-stats doctor-principal {
+            total-reviews: new-total-reviews,
+            total-rating-points: new-total-points,
+            average-rating: new-average
+        })
+        (ok true)
+    )
+)
+
+;; Get specific review
+(define-read-only (get-review (doctor principal) (patient principal) (appointment-id uint))
+    (map-get? doctor-reviews { doctor: doctor, patient: patient, appointment-id: appointment-id })
+)
+
+;; Get doctor's aggregated rating statistics
+(define-read-only (get-doctor-stats (doctor principal))
+    (map-get? doctor-stats doctor)
+)
+
+;; Check if patient can review appointment
+(define-read-only (can-review-appointment (appointment-id uint))
+    (match (map-get? appointments appointment-id)
+        appointment
+        (let ((review-key { doctor: (get doctor appointment), patient: tx-sender, appointment-id: appointment-id }))
+            (and 
+                (is-eq tx-sender (get patient appointment))
+                (is-eq (get status appointment) "completed")
+                (is-none (map-get? doctor-reviews review-key))
+            )
+        )
+        false
     )
 )
