@@ -13,6 +13,10 @@ epoch = 3.1
 path = 'contracts/doctor-availability.clar'
 clarity_version = 3
 epoch = 3.1
+[contracts.doctor-certification]
+path = 'contracts/doctor-certification.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
